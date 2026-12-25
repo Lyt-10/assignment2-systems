@@ -10,6 +10,7 @@ import statistics
 import time
 from collections.abc import Callable
 from functools import partial
+from typing import cast
 
 import torch
 from cs336_basics.model import RMSNorm, RotaryEmbedding, TransformerBlock
@@ -31,7 +32,7 @@ def compare_rmsnorm():
 def prefix(hidden: torch.Tensor, blocks: nn.Sequential, n: int) -> torch.Tensor:
     """(a) 从同一输入计算前 n 层，只让第 n 层按普通方式保存内部激活。"""
     if n > 1:
-        hidden = checkpoint(prefix, hidden, blocks, n - 1, use_reentrant=False) # type: ignore
+        hidden = cast(torch.Tensor, checkpoint(prefix, hidden, blocks, n - 1, use_reentrant=False))
     return blocks[n - 1](hidden)
 
 

@@ -6,7 +6,6 @@ import math
 import os
 import warnings
 
-import einx
 import torch
 import torch.nn as nn
 from einops import einsum, rearrange
@@ -133,12 +132,8 @@ class RotaryEmbedding(nn.Module):
     ) -> Float[Tensor, " ... seq d"]:
         x1, x2 = rearrange(x, "... (half_d xy) -> xy ... half_d", xy=2).unbind(0)
 
-        # Standard
-        # cos, sin = self._freq_cis_cache[:, pos_ids, :]
-
-        # einx
         if pos_ids is not None:
-            cos, sin = einx.get_at("cos_sin [pos] half_dim, ... -> cos_sin ... half_dim", self._freq_cis_cache, pos_ids)
+            cos, sin = self._freq_cis_cache[:, pos_ids, :].unbind(0)
         else:
             seq_len = x.size(-2)
             cos, sin = self._freq_cis_cache[:, :seq_len, :].unbind(0)

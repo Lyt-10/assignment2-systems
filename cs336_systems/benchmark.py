@@ -1,4 +1,4 @@
-"""CS336 §2.1.3–2.1.6 训练计时、Nsight Systems、混合精度与显存分析。"""
+"""CS336 §2.1.3–2.1.6、§4.2 训练计时、性能分析与整模型编译对照。"""
 
 import argparse
 import math
@@ -41,6 +41,7 @@ def parse_args():
     parser.add_argument("--mode", choices=["forward", "forward-backward", "train", "split"], default="train")
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--steps", type=int, default=10)
+    parser.add_argument("--compile", action="store_true", help="用 torch.compile 编译完整 Transformer，损失和 AdamW 保持原样")
     parser.add_argument("--nvtx", action="store_true", help="在 Nsight Systems 中标记训练阶段和注意力计算")
     parser.add_argument("--memory-snapshot", type=Path, metavar="PATH",
                         help="保存预热后 CUDA 显存分配与释放记录，供 PyTorch Memory Visualizer 查看")
@@ -168,6 +169,9 @@ def main():
             num_layers=args.layers, num_heads=heads, d_ff=d_ff,
         )
     model.train(args.mode != "forward")
+    if args.compile:
+        # nn.Module.compile 原地编译 __call__，保留模型对象、参数和辅助方法。
+        model.compile(fullgraph=True, dynamic=False)
     optimizer = AdamW(model.parameters()) if args.mode in ("train", "split") else None
 
     # 固定一批随机数据，避免把生成数据的时间算入训练时间。
@@ -179,18 +183,24 @@ def main():
     precision_label = "BF16 autocast" if args.precision == "bf16" else "FP32"
     print(f"{hardware} | torch {torch.__version__} | {precision_label} | {model.get_num_params():,} parameters")
     print(f"{args.size} layers={args.layers} B={args.batch_size} T={args.seq_len} "
-          f"mode={args.mode} warmup={args.warmup} steps={args.steps}")
+          f"mode={args.mode} backend={'inductor' if args.compile else 'eager'} warmup={args.warmup} steps={args.steps}", flush=True)
+    if args.compile and not args.warmup:
+        print("Warning: with --warmup 0 the first measured step includes lazy compilation.")
+    if args.compile and args.nvtx:
+        print("Compiled model: outer NVTX ranges only, without Python markers inside attention.")
 
     # nullcontext 让普通计时跳过 NVTX。退出 with 时自动恢复原始注意力函数。
     mark = torch.cuda.nvtx.range if args.nvtx else nullcontext
     attention_patch = (
         patch.object(basics_model, "scaled_dot_product_attention", annotated_attention)
-        if args.nvtx else nullcontext()
+        if args.nvtx and not args.compile else nullcontext()
     )
     with attention_patch:
         with mark("warmup"):
-            for _ in range(args.warmup):
-                run_step(model, optimizer, x, y, args.mode, args.device, mark, args.precision)
+            for i in range(args.warmup):
+                warmup = run_step(model, optimizer, x, y, args.mode, args.device, mark, args.precision)
+                if i == 0:
+                    print(f"first warmup = {sum(warmup.values()) * 1000:.3f} ms (excluded from mean)", flush=True)
 
         if args.device == "cuda":
             # 重置峰值计数，预热建立的参数和优化器状态仍然占用显存。
