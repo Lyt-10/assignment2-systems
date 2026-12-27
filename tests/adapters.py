@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import torch
 
+from cs336_systems.ddp import NaiveDDP
 
 
 def get_flashattention_autograd_function_pytorch() -> type[torch.autograd.Function]:
@@ -52,8 +53,8 @@ def get_ddp(module: torch.nn.Module) -> torch.nn.Module:
     Returns:
         Instance of a DDP class.
     """
-    # For example: return DDP(module)
-    raise NotImplementedError
+    # §5.2 基线在反向结束后同步，暂不使用后续章节的通信重叠。
+    return NaiveDDP(module)
 
 
 def ddp_on_after_backward(ddp_model: torch.nn.Module, optimizer: torch.optim.Optimizer):
@@ -67,7 +68,27 @@ def ddp_on_after_backward(ddp_model: torch.nn.Module, optimizer: torch.optim.Opt
         optimizer: torch.optim.Optimizer
             Optimizer being used with the DDP-wrapped model.
     """
-    # For example: ddp_model.finish_gradient_synchronization()
+    if not isinstance(ddp_model, NaiveDDP):
+        raise TypeError("Expected the NaiveDDP wrapper returned by get_ddp().")
+    ddp_model.finish_gradient_synchronization()
+
+
+def get_sharded_optimizer(params, optimizer_cls: type[torch.optim.Optimizer], **kwargs) -> torch.optim.Optimizer:
+    """
+    Returns a torch.optim.Optimizer that handles optimizer state sharding
+    of the given optimizer_cls on the provided parameters.
+
+    Arguments:
+        params (``Iterable``): an ``Iterable`` of :class:`torch.Tensor` s
+            or :class:`dict` s giving all parameters, which will be sharded
+            across ranks.
+        optimizer_class (:class:`torch.nn.Optimizer`): the class of the local
+            optimizer.
+    Keyword arguments:
+        kwargs: keyword arguments to be forwarded to the optimizer constructor.
+    Returns:
+        Instance of sharded optimizer.
+    """
     raise NotImplementedError
 
 
@@ -118,21 +139,3 @@ def fsdp_gather_full_params(fsdp_model: torch.nn.Module) -> dict[str, torch.Tens
     """
     raise NotImplementedError
 
-
-def get_sharded_optimizer(params, optimizer_cls: type[torch.optim.Optimizer], **kwargs) -> torch.optim.Optimizer:
-    """
-    Returns a torch.optim.Optimizer that handles optimizer state sharding
-    of the given optimizer_cls on the provided parameters.
-
-    Arguments:
-        params (``Iterable``): an ``Iterable`` of :class:`torch.Tensor` s
-            or :class:`dict` s giving all parameters, which will be sharded
-            across ranks.
-        optimizer_class (:class:`torch.nn.Optimizer`): the class of the local
-            optimizer.
-    Keyword arguments:
-        kwargs: keyword arguments to be forwarded to the optimizer constructor.
-    Returns:
-        Instance of sharded optimizer.
-    """
-    raise NotImplementedError
